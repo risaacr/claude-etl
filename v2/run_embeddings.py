@@ -58,6 +58,7 @@ def get_api_key() -> str:
 MODEL = "text-embedding-3-large"
 BATCH_SIZE = 100  # OpenAI supports up to 2048 inputs per request
 MAX_TOKENS_PER_BATCH = 500_000  # stay well under rate limits
+MAX_CONSECUTIVE_FAILURES = 3  # then abort: a dead key/balance fails every batch identically
 
 
 def generate_embeddings_batch(client: OpenAI, texts: list[str]) -> list[list[float]]:
@@ -93,6 +94,13 @@ def main():
     total_embedded = 0
     total_tokens = 0
     start_time = time.time()
+    # FAIL FAST (2026-11-20, arch-defect-sweep N025). A dead key or an empty OpenAI balance (429
+    # insufficient_quota) failed EVERY batch, and the loop logged-and-continued through all ~180k
+    # candidates: ~42 min per pass, "Done: 0 embedded", exit 0 -- 90 passes in a row that no
+    # watchdog could tell from success. Now: MAX_CONSECUTIVE_FAILURES failed batches in a row
+    # abort the run, and a run that had candidates but embedded nothing exits non-zero.
+    consecutive_failures = 0
+    last_error = ""
 
     for i in range(0, len(candidates), BATCH_SIZE):
         batch = candidates[i:i + BATCH_SIZE]
@@ -123,8 +131,18 @@ def main():
                 f"{rate:.0f}/sec)"
             )
 
+            consecutive_failures = 0
+
         except Exception as e:
             logger.error(f"Batch failed at offset {i}: {e}")
+            consecutive_failures += 1
+            last_error = str(e)
+            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                logger.error(
+                    f"ABORT: {consecutive_failures} consecutive batch failures; "
+                    f"{total_embedded} embedded this run; last error: {last_error[:300]}"
+                )
+                break
             # Continue with next batch — already-stored embeddings are safe
             continue
 
@@ -139,6 +157,11 @@ def main():
     stats = get_embedding_stats(conn)
     logger.info(f"Final stats: {stats}")
     conn.close()
+
+    if total_embedded == 0:
+        # Candidates existed (the empty case returned above) and none landed: this run FAILED.
+        logger.error(f"FAILED: 0 of {len(candidates)} embedded; last error: {last_error[:300]}")
+        sys.exit(2)
 
 
 if __name__ == "__main__":
