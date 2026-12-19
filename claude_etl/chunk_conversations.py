@@ -42,7 +42,10 @@ API_KEY_PATHS = [
     Path.home() / "corpus/isaac-workspace-corpus/etc/api-keys/openai.key",
 ]
 EMBEDDING_MODEL = "text-embedding-3-large"
-SUMMARY_MODEL = "gpt-4o-mini"
+# gpt-4o-mini retires 2027-01-14 (OpenAI notice 2026-12-18); a retired model returns 404 and
+# generate_summary() would then store "" for every chunk. gpt-6-luna takes max_completion_tokens,
+# not max_tokens.
+SUMMARY_MODEL = "gpt-6-luna"
 
 # Chunking parameters
 SIMILARITY_THRESHOLD = 0.3    # Below this = topic boundary (tune this)
@@ -388,7 +391,8 @@ def generate_summary(client: OpenAI, chunk_text: str) -> str:
                     "content": chunk_text
                 }
             ],
-            max_tokens=100,
+            max_completion_tokens=100,
+            reasoning_effort="none",
             temperature=0.3
         )
         return response.choices[0].message.content.strip()
