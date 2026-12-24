@@ -39,7 +39,7 @@ SOURCES = (
     ".config/*/keystore.properties",
 )
 TEXT_SUFFIXES = {"", ".env", ".yaml", ".yml", ".json", ".md", ".txt", ".properties"}
-SECRET_WORD = re.compile(r"(key|token|secret|password|passwd)s?$|^(pass|pwd|pw|auth|jwt)$")
+SECRET_WORD = re.compile(r"(key|token|secret|password|passwd|passphrase)s?$|^(pass|pwd|pw|auth|jwt)$")
 # A name ending in one of these describes a secret, it is not one (ACCESS_KEY_ID, TOKEN_URI, KEY_FILE ...).
 NOT_SECRET_LAST = {"id", "ids", "url", "uri", "endpoint", "path", "file", "dir", "name", "type", "method", "expiry",
                    "expires", "expiration", "at", "ttl", "length", "count", "alias", "scope", "label", "hint",
@@ -162,7 +162,9 @@ def values_in(path, text):
             continue
         if not m or not secret_name(m[1]):
             continue
-        v = clean(m[2], spaces_ok)
+        # a passphrase may have spaces: in prose, take it when it is in backticks on a line that names it, not a command
+        phrase = prose and m[2].startswith("`") and re.search(r"(?i)passw|passphrase", m[1]) and not re.search(r" -|\$\(", m[2])
+        v = clean(m[2], spaces_ok or bool(phrase))
         # in prose, a word or a chain of words is a sentence ("password: see-the-vault"), not a secret
         if v and not (prose and not m[0].lstrip().startswith("export") and re.fullmatch(r"[A-Za-z]+([\-_.'][A-Za-z]+)*[.,;]?", v)):
             out.append((m[1].strip(), v))

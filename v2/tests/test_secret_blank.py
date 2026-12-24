@@ -146,3 +146,14 @@ def test_big_blobs_are_searched_with_ripgrep_and_fall_back_without_it(monkeypatc
     assert sb.scrub(data, values)[0] == want
     monkeypatch.setattr(sb, "RG", "/nonexistent/rg")
     assert sb.scrub(data, values)[0] == want
+
+
+def test_a_passphrase_with_spaces_in_a_note_is_a_secret_a_command_is_not(tmp_path):
+    cred = tmp_path / "corpus/isaac-workspace-corpus/etc/credentials"
+    cred.mkdir(parents=True)
+    (cred / "vault-master.md").write_text("- **Master password:** `made up phrase words`\n- Unlock password: `vault unlock --raw`\n"
+                                          "Passphrase: `another made up one`\n- the password lives: `in the blue binder`, ask first\n"
+                                          "Password vault master pass: `third made up phrase`\n")
+    got = set(sb.load(str(tmp_path))[0])
+    assert b"made up phrase words" in got and b"another made up one" in got and b"third made up phrase" in got
+    assert b"vault unlock --raw" not in got
