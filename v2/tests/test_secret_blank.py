@@ -96,21 +96,24 @@ def test_parser_blanks_before_anything_reaches_the_database(tmp_path, monkeypatc
     assert KEY in f.read_text()  # the parser reads; it does not edit the file
 
 
-def test_the_other_layouts_our_secret_files_use(tmp_path):
+def test_the_other_layouts_our_secret_files_use(tmp_path, monkeypatch):
+    monkeypatch.setattr(sb, "network_names", lambda: {"made-Up-net-name-77"})
     cred = tmp_path / "corpus/isaac-workspace-corpus/etc/credentials"
     cred.mkdir(parents=True)
     (cred / "sites.env").write_text("YELP_PW=made-Up-pw-000111\nGATE_AUTH=someone:made-Up-auth-222333\n"
                                     "APP_DSN=postgres://u:made-Up-dsn-444@db/x\nX_MCP_URL=https://x.example/m?key=madeUpQuery55566\n")
-    (cred / "bitwarden-master.md").write_text("# Master password\n\n```\nmade-up-pass-phrase-words\nMaster: made up phrase with spaces\n```\nsee `lifedb-app-role.env`\n")
+    (cred / "bitwarden-master.md").write_text("# Master password\n\n```\nmade-up-pass-phrase-words\nexport SESSION_X=$(vault unlock --raw --passwordenv X)\n```\nsee `lifedb-app-role.env`\n")
     (cred / "mcp-keys.md").write_text("- Sam: `Mk7madeUpStaffKey000111222`\n- host: rir-desktop-always-on\n")
     (cred / "MANIFEST.md").write_text("Tailscale API key old: kMadeUp123Id456CNTRL\n- the token job scripts/Run2.py POSTs "
                                       "apikey_01MadeUpId2345 to Phone-Agent-v2\n- repository KEY: sftp:box:/made/up/Repo1\n")
+    (cred / "router.env").write_text("WIFI_PASSWORD=made-Up-net-name-77\n")
     got = set(sb.load(str(tmp_path))[0])
+    assert b"made-Up-net-name-77" not in got and not any(b"unlock" in g for g in got)
     for not_a_secret in (b"kMadeUp123Id456CNTRL", b"scripts/Run2.py", b"apikey_01MadeUpId2345", b"Phone-Agent-v2",
                          b"sftp:box:/made/up/Repo1"):
         assert not_a_secret not in got, not_a_secret
     for want in ("made-Up-pw-000111", "made-Up-auth-222333", "made-Up-dsn-444", "madeUpQuery55566",
-                 "made-up-pass-phrase-words", "made up phrase with spaces", "Mk7madeUpStaffKey000111222"):
+                 "made-up-pass-phrase-words", "Mk7madeUpStaffKey000111222"):
         assert want.encode() in got, want
     assert b"lifedb-app-role.env" not in got and b"rir-desktop-always-on" not in got
 
@@ -120,3 +123,14 @@ def test_found_at_any_alignment_long_and_short_counted_once():
     for pad in range(9):
         out, hits = sb.scrub(b" " * pad + b"Short-Val-12 a-much-longer-made-up-value-99", values)
         assert out == b" " * pad + b"X" * 12 + b" " + b"X" * 30 and sum(hits.values()) == 2, pad
+
+
+def test_a_big_file_is_read_in_windows_and_nothing_is_lost_at_a_seam(tmp_path, monkeypatch):
+    monkeypatch.setattr(sb, "WINDOW", 256)
+    values = {b"made-Up-pw-000111": "a"}
+    for shift in range(0, 300, 7):
+        f = tmp_path / "big.output"
+        f.write_bytes((b"." * shift + b" made-Up-pw-000111 " + FAKES[0].encode() + b"\n" + PEM.encode()) * 3)
+        assert sum(sb.blank_file(str(f), values).values()) == 9, shift
+        out = f.read_bytes()
+        assert b"made-Up" not in out and b"ya29" not in out and b"QUJD" not in out, shift

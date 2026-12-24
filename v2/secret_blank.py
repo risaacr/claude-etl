@@ -22,6 +22,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -80,10 +81,6 @@ def prose_values(base, text):
             fenced = not fenced
             continue
         word = ln.strip()
-        if fenced and "master" in base.lower():       # a master passphrase may have spaces: take the line whole
-            for part in {word, re.split(r"[:=]", word, maxsplit=1)[-1].strip()}:
-                if len(part) >= MIN_LEN and "@" not in part:
-                    yield part
         if fenced and named and len(word) >= MIN_LEN and not re.search(r"\s|^[/~$#]|://", word):
             yield word
         elif named or SECRET_MENTION.search(ln):
@@ -183,10 +180,19 @@ def variants(value):
     return {f.encode("utf-8", "surrogatepass") for f in forms if "\n" not in f}
 
 
+def network_names():
+    """Saved Wi-Fi names: broadcast on air, so a "password" that is one of them is not a secret."""
+    try:
+        r = subprocess.run(["nmcli", "-t", "-f", "NAME", "connection", "show"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return set(r.stdout.splitlines())
+
+
 def load(home=None):
     """({bytes: label}, [problems]). The label is "file:NAME"; it never holds any part of a value."""
     home = home or os.path.expanduser("~")
-    values, problems = {}, []
+    values, problems, public = {}, [], network_names()
     for pattern in SOURCES:
         for path in sorted(glob.glob(os.path.join(home, pattern), recursive=True)):
             if os.path.splitext(path)[1].lower() not in TEXT_SUFFIXES and "-env" not in os.path.basename(path):
@@ -201,6 +207,8 @@ def load(home=None):
                 continue
             prose = os.path.splitext(path)[1].lower() in (".md", ".txt")
             for name, value in found:
+                if value in public:
+                    continue
                 label = os.path.basename(path) + ("" if prose else f":{name}")
                 for form in variants(value):
                     values.setdefault(form, label)
@@ -304,21 +312,35 @@ def scrub(data, values):
     return data, hits
 
 
+WINDOW = 32_000_000     # a file is read this much at a time: a task output of several GB must not sit in memory
+EDGE = 65_536           # read past the window, further than any secret is long (a private key is a few KB)
+LEAD = 64               # and a little before it, for a key header that ends exactly at the seam
+
+
+def file_spans(fd, size, values):
+    """spans() over a file of any size: (offset, bytes there, replacement, label), each match once."""
+    for base in range(0, size, WINDOW):
+        lead = min(base, LEAD)
+        data = os.pread(fd, min(lead + WINDOW + EDGE, size - base + lead), base - lead)
+        for start, repl, label in spans(data, values):
+            if lead <= start < lead + WINDOW:
+                yield base - lead + start, data[start:start + len(repl)], repl, label
+
+
 def blank_file(path, values, dry_run=False):
     """Blank one regular file in place. Only the matched bytes are written, so appends by a live session survive."""
     with open(path, "rb" if dry_run else "r+b") as f:
         before = os.fstat(f.fileno())
-        data = f.read(before.st_size)
-        found = spans(data, values)
-        if found and not dry_run:
-            for start, repl, _ in found:
-                # skip a span that was rewritten under us
-                if os.pread(f.fileno(), len(repl), start) == data[start:start + len(repl)]:
-                    os.pwrite(f.fileno(), repl, start)
-            if os.fstat(f.fileno()).st_size == before.st_size:
-                # one second on: rsync and the ETL see a change, age-based pruning still sees the old age
-                os.utime(f.fileno(), ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
-    return collections.Counter(label for _, _, label in found)
+        hits = collections.Counter()
+        for at, old, repl, label in file_spans(f.fileno(), before.st_size, values):
+            hits[label] += 1
+            # skip a span that was rewritten under us
+            if not dry_run and os.pread(f.fileno(), len(repl), at) == old:
+                os.pwrite(f.fileno(), repl, at)
+        if hits and not dry_run and os.fstat(f.fileno()).st_size == before.st_size:
+            # one second on: rsync and the ETL see a change, age-based pruning still sees the old age
+            os.utime(f.fileno(), ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+    return hits
 
 
 # ---------------------------------------------------------------- which files
