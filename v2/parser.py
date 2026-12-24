@@ -1,11 +1,16 @@
 """Parse Claude Code JSONL conversation files into structured data."""
 
+import functools
+import io
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+
+from . import secret_blank
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +38,19 @@ class ParsedConversation:
     last_message_at: Optional[datetime]
     message_count: int
     messages: list[ParsedMessage] = field(default_factory=list)
+
+
+@functools.lru_cache(maxsize=4)
+def _load_secrets(home: str) -> dict:
+    values, problems = secret_blank.load(home)
+    for problem in problems:
+        logger.warning(f"secret-blank: {problem}; shapes are still blanked")
+    return values
+
+
+def known_secrets() -> dict:
+    """Read once per run (the sync is a new process every minute)."""
+    return _load_secrets(os.path.expanduser("~"))
 
 
 def sanitize_null_bytes(text: str) -> str:
@@ -176,7 +194,13 @@ def parse_conversation(path: Path) -> ParsedConversation:
     if project == "subagents":
         project = path.parent.parent.name  # go up one more for subagent files
 
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
+    # Blank our own secrets BEFORE anything is parsed, so no column, hash or summary downstream ever holds one
+    # (2026-12-24). The file itself is not edited here: claude-sessions-backup does that.
+    data, hits = secret_blank.scrub(path.read_bytes(), known_secrets())
+    if hits:
+        logger.info(f"secret-blank: {sum(hits.values())} match(es) blanked in {path.name}")
+
+    with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace") as f:
         for line_num, line in enumerate(f, 1):
             line = line.strip()
             if not line:

@@ -22,6 +22,8 @@ from typing import Optional
 import psycopg2
 from psycopg2.extras import execute_values
 
+from . import secret_blank
+
 INBOX_PATH = Path.home() / "corpus/isaac-workspace-corpus/var/inbox/claude-web-exports"
 PROCESSED_PATH = INBOX_PATH / "processed"
 
@@ -77,7 +79,7 @@ def process_zip(conn, zip_path: Path) -> dict:
 
     try:
         with zipfile.ZipFile(zip_path) as z:
-            data = json.loads(z.read('conversations.json'))
+            data = json.loads(secret_blank.scrub(z.read('conversations.json'), secret_blank.load()[0])[0])
     except Exception as e:
         print(f"  Error reading {zip_path.name}: {e}")
         stats['errors'] += 1

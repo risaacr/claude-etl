@@ -18,6 +18,14 @@ ETL scripts for loading Claude conversations into LifeDB.
 | `cron-ingest.sh` | Hourly cron job for server deployment |
 | `venv/` | Python virtual environment |
 
+## Our own secrets never reach the database or the backup
+
+`v2/secret_blank.py` overwrites our secret VALUES (read at run time from `~/.*-env`, the corpus `etc/credentials/`,
+`~/.config/*/`) and a few token shapes with same-length `X`. `v2/parser.py` and `v2/web_ingest.py` call it before a row
+is written; `claude-sessions-backup` (infrastructure, workstation-cron) runs it on changed transcript files and task
+outputs before it copies them. By hand: `python3 v2/secret_blank.py --dry-run --list FILE...`. Logs hold counts and
+variable names only. A new kind of secret file goes in `SOURCES`; a new token shape in `SHAPES`, with a test.
+
 ## Status
 
 | Source | Status | Records | Last Run |
