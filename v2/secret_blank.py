@@ -62,6 +62,18 @@ SECRET_FILE = re.compile(r"(?i)key|token|secret|passw|master|recovery|login")
 SECRET_MENTION = re.compile(r"(?i)passw|\bpin\b|recovery")
 # not the secret itself: Tailscale and Anthropic key ids, ssh fingerprints, backup repository addresses
 ID_FORMAT = re.compile(r"^(apikey_|SHA256:|MD5:|sftp:|rclone:|b2:|s3:)|CNTRL$")
+# The two short secrets. The password of a user:password pair, when it mixes 3 kinds of character. A Wi-Fi key, which
+# may be an ordinary word: taken from the note line that names it, and blanked only as a whole word beside a cue.
+SHORT_MIN = 8
+CUED = ":cued"
+WIFI_LINE = re.compile(r"(?i)^[\s>*\-#|]*wi-?fi (?:password|passphrase|key)\b[^`]*`([^`\s]{8,63})`")
+CUE = re.compile(rb"(?i)wi-?fi|\bwpa|\bpsk\b|\bssid\b|802-11|nmcli|wireless|passw|passphrase|\bpwd?\b")
+CUE_REACH = 160
+
+
+def char_kinds(t):
+    """How many of: lower, upper, digit, symbol (not the - _ . / of names and paths)."""
+    return sum(bool(re.search(c, t)) for c in (r"[a-z]", r"[A-Z]", r"\d", r"[^A-Za-z0-9\-_./:=\[\]{}]"))
 
 
 def looks_random(t):
@@ -70,7 +82,7 @@ def looks_random(t):
         return False
     if re.fullmatch(r"[\w.\-]+(/[\w.\-]*)+", t):      # a path
         return False
-    return sum(bool(re.search(c, t)) for c in (r"[a-z]", r"[A-Z]", r"\d", r"[^A-Za-z0-9\-_./:=\[\]{}]")) >= 3
+    return char_kinds(t) >= 3
 
 
 def prose_values(base, text):
@@ -151,6 +163,9 @@ def values_in(path, text):
         v = clean(lines[0], spaces_ok=False)
         return out + ([(base, v)] if v else [])
     for ln in lines:
+        wifi = prose and WIFI_LINE.match(ln)
+        if wifi:
+            out.append((CUED, wifi[1]))
         m = ENV_LINE.match(ln)
         spaces_ok = bool(m)
         if not m:
@@ -168,8 +183,9 @@ def values_in(path, text):
         # in prose, a word or a chain of words is a sentence ("password: see-the-vault"), not a secret
         if v and not (prose and not m[0].lstrip().startswith("export") and re.fullmatch(r"[A-Za-z]+([\-_.'][A-Za-z]+)*[.,;]?", v)):
             out.append((m[1].strip(), v))
-            if m[1].upper().endswith("AUTH") and len(v.partition(":")[2]) >= MIN_LEN:    # user:password
-                out.append((m[1].strip(), v.partition(":")[2]))
+            pw = v.partition(":")[2] if m[1].upper().endswith("AUTH") else ""                    # user:password
+            if len(pw) >= MIN_LEN or (len(pw) >= SHORT_MIN and char_kinds(pw) >= 3):
+                out.append((m[1].strip(), pw))
     return out
 
 
@@ -211,7 +227,7 @@ def load(home=None):
             for name, value in found:
                 if value in public:
                     continue
-                label = os.path.basename(path) + ("" if prose else f":{name}")
+                label = os.path.basename(path) + (CUED if name == CUED else "" if prose else f":{name}")
                 for form in variants(value):
                     values.setdefault(form, label)
     if not values:
@@ -290,12 +306,27 @@ def may_hold(data, values):
     return short.union(*(grams[word] for word in seen))
 
 
+def _cued(data, a, b):
+    """data[a:b] is a whole word with a cue within CUE_REACH bytes, in the same field (database fields are NUL-joined)."""
+    if data[b:b + 1].isalnum():
+        return False
+    if a and data[a - 1:a].isalnum() and not (a > 1 and data[a - 2] == 0x5C and data[a - 1] in b"nrt"):
+        return False
+    lo, hi = max(0, a - CUE_REACH), b + CUE_REACH
+    lo = max(lo, data.rfind(b"\0", lo, a) + 1)
+    end = data.find(b"\0", b, hi)
+    return bool(CUE.search(data, lo, hi if end < 0 else end))
+
+
 def spans(data, values):
     """[(start, replacement bytes, label)] for one blob; replacements have the length of what they replace."""
     found = []
     for form in may_hold(data, values):
         label, at = values[form], data.find(form)
         while at != -1:
+            if label.endswith(CUED) and not _cued(data, at, at + len(form)):
+                at = data.find(form, at + len(form))
+                continue
             start = at
             slashes = 0
             while start > slashes and data[start - slashes - 1] == 0x5C:
@@ -344,7 +375,7 @@ def scrub(data, values):
 
 WINDOW = 32_000_000     # a file is read this much at a time: a task output of several GB must not sit in memory
 EDGE = 65_536           # read past the window, further than any secret is long (a private key is a few KB)
-LEAD = 64               # and a little before it, for a key header that ends exactly at the seam
+LEAD = 256              # and a little before it, for a key header or a cue (CUE_REACH) just before the seam
 
 
 def file_spans(fd, size, values):

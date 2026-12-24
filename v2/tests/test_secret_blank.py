@@ -157,3 +157,22 @@ def test_a_passphrase_with_spaces_in_a_note_is_a_secret_a_command_is_not(tmp_pat
     got = set(sb.load(str(tmp_path))[0])
     assert b"made up phrase words" in got and b"another made up one" in got and b"third made up phrase" in got
     assert b"vault unlock --raw" not in got
+
+
+def test_short_secrets_a_wifi_key_next_to_its_cue_and_the_password_of_a_user_password_pair(tmp_path, monkeypatch):
+    monkeypatch.setattr(sb, "network_names", set)
+    cred = tmp_path / "corpus/isaac-workspace-corpus/etc/credentials"
+    cred.mkdir(parents=True)
+    (cred / "router.md").write_text("- Wi-Fi password, all bands (router): `pumpkins`, set in May\n")
+    (cred / "gate.env").write_text("GATE_AUTH=abc:Qx7kPm2w\nOTHER_AUTH=abc:password\n")
+    values = sb.load(str(tmp_path))[0]
+    cued = ["the wifi password is pumpkins ok", "nmcli psk\npumpkins", "Passphrase:\tpumpkins."]
+    plain = ["I carved pumpkins today", "pumpkinseed wifi password", "wifi " + "." * 200 + " pumpkins",
+             "pumpkins\0wifi password", "a password is just a word"]
+    for text in cued:
+        for data in (text.encode(), json.dumps(text).encode()):
+            out, hits = sb.scrub(data, values)
+            assert b"pumpkins" not in out and len(out) == len(data) and sum(hits.values()) == 1, data
+    for text in plain:
+        assert sb.scrub(text.encode(), values)[0] == text.encode(), text
+    assert sb.scrub(b"sent with Qx7kPm2w today", values)[0] == b"sent with XXXXXXXX today"

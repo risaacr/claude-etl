@@ -25,6 +25,9 @@ ETL scripts for loading Claude conversations into LifeDB.
 is written; `claude-sessions-backup` (infrastructure, workstation-cron) runs it on changed transcript files and task
 outputs before it copies them. By hand: `python3 v2/secret_blank.py --dry-run --list FILE...`. Logs hold counts and
 variable names only. A new kind of secret file goes in `SOURCES`; a new token shape in `SHAPES`, with a test.
+Values are 12+ characters, with two exceptions from 8: the password of a `user:password` pair, and a Wi-Fi key written
+on a note line that starts "Wi-Fi password" with the key in backticks (blanked only as a whole word within 160 bytes of
+a Wi-Fi or password cue, because it may be an ordinary word).
 
 ## Status
 
