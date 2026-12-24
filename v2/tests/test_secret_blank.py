@@ -134,3 +134,15 @@ def test_a_big_file_is_read_in_windows_and_nothing_is_lost_at_a_seam(tmp_path, m
         assert sum(sb.blank_file(str(f), values).values()) == 9, shift
         out = f.read_bytes()
         assert b"made-Up" not in out and b"ya29" not in out and b"QUJD" not in out, shift
+
+
+def test_big_blobs_are_searched_with_ripgrep_and_fall_back_without_it(monkeypatch):
+    monkeypatch.setattr(sb, "RG_FROM", 0)
+    values = {b"Short-Val-12": "a", b"Short-Val-12-and-a-longer-one-99": "b", b"Absent-Val-1": "c", b'Qu"oted.*[Val]-12': "d"}
+    data = b'x Short-Val-12-and-a-longer-one-99 y Qu"oted.*[Val]-12 z\\n Short-Val-12'
+    want = data.replace(b"Short-Val-12-and-a-longer-one-99", b"X" * 32).replace(b'Qu"oted.*[Val]-12', b"X" * 17)
+    want = want.replace(b"Short-Val-12", b"X" * 12)
+    assert b"Absent-Val-1" not in sb.may_hold(data, values)
+    assert sb.scrub(data, values)[0] == want
+    monkeypatch.setattr(sb, "RG", "/nonexistent/rg")
+    assert sb.scrub(data, values)[0] == want
