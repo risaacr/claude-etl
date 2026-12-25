@@ -268,20 +268,17 @@ RG_FROM = 4_000_000       # below this, starting a process costs more than it sa
 
 
 def rg_present(data, values):
-    """The forms ripgrep finds in data, or None when it cannot say. Patterns go through a pipe, never a file or argv."""
+    """The forms ripgrep finds in data, or None when it cannot say. Patterns go through a file in memory, never on disk
+    or in argv (a pipe blocked for 2 h 42 on 2026-12-25: past 16,384 pages of pipes per user a new one holds 4 KB)."""
     patterns = b"\n".join(sorted(values, key=len, reverse=True)) + b"\n"      # longest first: it wins at a position
-    read, write = os.pipe()
     try:
-        with os.fdopen(write, "wb") as pipe:
-            if len(patterns) > 60_000:       # would block a pipe nobody reads yet
-                return None
-            pipe.write(patterns)
-        r = subprocess.run([RG, "--no-config", "-a", "-F", "-o", "-N", "--no-filename", "-f", f"/dev/fd/{read}"],
-                           input=data, capture_output=True, pass_fds=[read], timeout=300)
-    except (OSError, subprocess.SubprocessError):
+        with os.fdopen(os.memfd_create("rg-patterns"), "wb") as mem:
+            mem.write(patterns)
+            mem.flush()
+            r = subprocess.run([RG, "--no-config", "-a", "-F", "-o", "-N", "--no-filename", "-f", f"/dev/fd/{mem.fileno()}"],
+                               input=data, capture_output=True, pass_fds=[mem.fileno()], timeout=300)
+    except (OSError, AttributeError, subprocess.SubprocessError):       # AttributeError: a Python built without memfd
         return None
-    finally:
-        os.close(read)
     if r.returncode not in (0, 1):
         return None
     return set(r.stdout.split(b"\n")) & values.keys()

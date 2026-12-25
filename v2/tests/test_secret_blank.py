@@ -148,6 +148,11 @@ def test_big_blobs_are_searched_with_ripgrep_and_fall_back_without_it(monkeypatc
     assert sb.scrub(data, values)[0] == want
 
 
+def test_ripgrep_search_takes_more_patterns_than_a_pipe_holds():
+    values = {b"made-up-secret-%06d" % i: None for i in range(8000)}      # about 180 KB
+    assert sb.rg_present(b"x made-up-secret-004242 y", values) == {b"made-up-secret-004242"}
+
+
 def test_a_passphrase_with_spaces_in_a_note_is_a_secret_a_command_is_not(tmp_path):
     cred = tmp_path / "corpus/isaac-workspace-corpus/etc/credentials"
     cred.mkdir(parents=True)
