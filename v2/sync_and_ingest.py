@@ -81,7 +81,8 @@ def sync_mirror() -> bool:
 
     result = subprocess.run(
         [
-            "rsync", "-a", "--delete",
+            # only the changed blocks: a line added to a 700 MB transcript used to rewrite the whole copy every minute (5 GB a minute to the SSD)
+            "rsync", "-a", "--delete", "--inplace", "--no-whole-file",
             "--exclude=*.lock", "--exclude=*.tmp",
             str(CLAUDE_PROJECTS) + "/",
             str(MIRROR_DIR) + "/",
